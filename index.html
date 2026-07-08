@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>מתכנן הטיולים</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --line:#e3e6ee; --text:#1c2333; --muted:#6b7280;
+    --accent:#2563eb; --accent-soft:#dbeafe;
+    --booked:#16a34a; --booked-bg:#dcfce7;
+    --planned:#2563eb; --planned-bg:#dbeafe;
+    --idea:#9ca3af; --idea-bg:#f3f4f6;
+    --fixed:#7c3aed; --fixed-bg:#ede9fe;
+    --dayW:132px; --labelW:56px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",Arial,"Noto Sans Hebrew",sans-serif;font-size:14px;height:100%;
+    overscroll-behavior-y:contain}
+  #topbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--card);
+    border-bottom:1px solid var(--line);position:sticky;top:0;z-index:50;flex-wrap:wrap}
+  #tripTitle{font-weight:700;font-size:16px;margin-inline-end:auto}
+  #tripTitle small{color:var(--muted);font-weight:400;margin-inline-start:6px}
+  .tabs{display:flex;gap:4px;background:var(--bg);border-radius:10px;padding:3px}
+  .tabs button{border:0;background:transparent;padding:6px 14px;border-radius:8px;cursor:pointer;
+    font-family:inherit;font-size:14px;color:var(--muted)}
+  .tabs button.active{background:var(--card);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .iconbtn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 10px;
+    cursor:pointer;font-size:14px;font-family:inherit}
+  .iconbtn:active{transform:scale(.96)}
+  #offlineNote{display:none;background:#fef3c7;color:#92400e;padding:4px 12px;font-size:12px;text-align:center}
+
+  /* ---------- GANTT ---------- */
+  #ganttWrap{overflow:auto;height:calc(100vh - 54px);position:relative}
+  .grid{display:grid;grid-template-columns:var(--labelW) repeat(var(--nDays), var(--dayW));width:max-content}
+  .cell{border-inline-end:1px solid var(--line);border-bottom:1px solid var(--line);min-height:30px;
+    background:var(--card);padding:2px}
+  .rowlabel{position:sticky;inset-inline-start:0;z-index:20;background:#eef1f7;color:var(--muted);
+    font-size:11px;display:flex;align-items:center;justify-content:center;text-align:center;
+    border-inline-end:2px solid var(--line);border-bottom:1px solid var(--line);padding:2px}
+  .dayhead{position:sticky;top:0;z-index:30;background:#eef1f7;text-align:center;padding:4px 2px;
+    border-inline-end:1px solid var(--line);border-bottom:2px solid var(--line);font-size:12px}
+  .dayhead .dow{font-weight:700}
+  .dayhead .dt{color:var(--muted)}
+  .dayhead.today{background:var(--accent-soft)}
+  .corner{position:sticky;top:0;inset-inline-start:0;z-index:40;background:#eef1f7;
+    border-inline-end:2px solid var(--line);border-bottom:2px solid var(--line)}
+  .bandcell{cursor:pointer;min-height:34px}
+  .bandcell:hover{background:#f0f4ff}
+  .regionblock{border-radius:8px;margin:3px;padding:4px 8px;font-weight:700;text-align:center;cursor:pointer;
+    color:#1f2937;display:flex;align-items:center;justify-content:center;min-height:28px;font-size:13px;
+    border:1px solid rgba(0,0,0,.08)}
+  .lodgeblock{border-radius:8px;margin:3px;padding:4px 8px;background:#fff7ed;border:1px solid #fdba74;
+    text-align:center;cursor:pointer;font-size:12px;min-height:28px;display:flex;flex-direction:column;justify-content:center}
+  .lodgeblock .cost{color:var(--muted);font-size:11px}
+  .chip{border-radius:6px;padding:3px 6px;margin-bottom:3px;font-size:12px;line-height:1.25;cursor:grab;
+    border:1px solid;overflow:hidden;white-space:pre-line}
+  .chip .t{color:var(--muted);font-size:10px}
+  .chip.booked{background:var(--booked-bg);border-color:var(--booked)}
+  .chip.planned{background:var(--planned-bg);border-color:var(--planned)}
+  .chip.idea{background:var(--idea-bg);border-color:var(--idea);border-style:dashed}
+  .chip.fixed{background:var(--fixed-bg);border-color:var(--fixed);font-weight:600}
+  .cell.dragover{background:#e0e7ff;outline:2px dashed var(--accent);outline-offset:-2px}
+  .hourcell{cursor:pointer}
+  .hourcell:hover{background:#fafbff}
+  .sectionlabel{grid-column:1 / -1;position:sticky;inset-inline-start:0;background:var(--bg);color:var(--muted);
+    font-size:11px;padding:4px 8px;border-bottom:1px solid var(--line);width:100vw}
+
+  /* ---------- TRIP MODE ---------- */
+  #tripView,#costView{max-width:640px;margin:0 auto;padding:12px;padding-bottom:60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;
+    box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .card h3{margin:0 0 8px;font-size:15px}
+  .card h3 .sub{color:var(--muted);font-weight:400;font-size:12px}
+  .agitem{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+  .agitem:last-child{border-bottom:0}
+  .agitem .time{min-width:52px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+  .agitem .body{flex:1}
+  .agitem .title{font-weight:600}
+  .agitem .meta{color:var(--muted);font-size:12px;margin-top:2px}
+  .agitem .meta a{color:var(--accent)}
+  .badge{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11px;margin-inline-start:6px;vertical-align:middle}
+  .badge.booked{background:var(--booked-bg);color:var(--booked)}
+  .badge.fixed{background:var(--fixed-bg);color:var(--fixed)}
+  .badge.idea{background:var(--idea-bg);color:#4b5563}
+  .badge.planned{background:var(--planned-bg);color:var(--planned)}
+  .sleepcard{background:linear-gradient(135deg,#fff7ed,#ffedd5);border-color:#fdba74}
+  .empty{color:var(--muted);text-align:center;padding:8px}
+
+  /* ---------- COSTS ---------- */
+  table.costs{width:100%;border-collapse:collapse}
+  table.costs td,table.costs th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;font-size:13px}
+  table.costs th{color:var(--muted);font-weight:600}
+  table.costs tr.total td{font-weight:700;border-top:2px solid var(--text)}
+
+  /* ---------- MODAL ---------- */
+  #overlay{display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:100;
+    align-items:flex-end;justify-content:center}
+  #overlay.open{display:flex}
+  #modal{background:var(--card);border-radius:16px 16px 0 0;width:100%;max-width:560px;max-height:88vh;
+    overflow:auto;padding:16px}
+  @media(min-width:600px){#overlay{align-items:center}#modal{border-radius:16px}}
+  #modal h2{margin:0 0 12px;font-size:17px}
+  .frow{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .frow>label{flex:1;min-width:120px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+  input,select,textarea{font-family:inherit;font-size:14px;padding:8px;border:1px solid var(--line);
+    border-radius:8px;background:#fff;color:var(--text);width:100%}
+  textarea{resize:vertical;min-height:56px}
+  .mbtns{display:flex;gap:8px;margin-top:14px}
+  .btn{flex:1;padding:10px;border-radius:10px;border:0;font-family:inherit;font-size:15px;cursor:pointer}
+  .btn.primary{background:var(--accent);color:#fff;font-weight:600}
+  .btn.danger{background:#fee2e2;color:#b91c1c}
+  .btn.ghost{background:var(--bg);color:var(--text)}
+  .colorpick{display:flex;gap:6px;flex-wrap:wrap}
+  .colorpick span{width:26px;height:26px;border-radius:8px;cursor:pointer;border:2px solid transparent}
+  .colorpick span.sel{border-color:var(--text)}
+  .nudge{display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:13px}
+  .nudge button{padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-family:inherit}
+
+  #toast{position:fixed;bottom:18px;right:50%;transform:translateX(50%);background:#111827;color:#fff;
+    padding:10px 18px;border-radius:10px;z-index:200;display:none;font-size:13px;max-width:90vw}
+  #splash{max-width:520px;margin:80px auto;text-align:center;padding:20px}
+  #splash h1{font-size:22px}
+  #splash p{color:var(--muted)}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div id="tripTitle">מתכנן הטיולים</div>
+  <div class="tabs" id="tabs" style="display:none">
+    <button data-view="gantt">📅 גאנט</button>
+    <button data-view="trip">🧭 טיול</button>
+    <button data-view="cost">💰 הוצאות</button>
+  </div>
+  <button class="iconbtn" id="shareBtn" title="העתקת לינק שיתוף" style="display:none">🔗 שיתוף</button>
+  <button class="iconbtn" id="refreshBtn" title="רענון" style="display:none">↻</button>
+</div>
+<div id="offlineNote">מצב לא מקוון — מוצג עותק שמור אחרון</div>
+<div id="ganttWrap" style="display:none"></div>
+<div id="tripView" style="display:none"></div>
+<div id="costView" style="display:none"></div>
+<div id="splash" style="display:none">
+  <h1>🧳 מתכנן הטיולים</h1>
+  <p>כדי לפתוח טיול צריך לינק עם קוד שיתוף (<code>?trip=...</code>).<br>
+  אפשר ליצור טיול חדש דרך שיחה עם Claude בתיקיית הטיסות — פשוט לכתוב "טיול חדש".</p>
+</div>
+
+<div id="overlay"><div id="modal"></div></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ================= CONFIG ================= */
+const SUPABASE_URL = "https://rhmyucgkwqfvvdjtgsem.supabase.co";
+const SUPABASE_KEY = "sb_publishable_nupEb23KimFljrZIkvr9Yw_1l7pqRoL";
+const SHARE_BASE = "https://noharber.github.io/trip-planner/";
+const HOURS_FROM = 6, HOURS_TO = 23;
+const TYPES = {
+  flight:["✈️","טיסה"], train:["🚆","רכבת"], drive:["🚗","נסיעה"],
+  car_pickup:["🔑","איסוף רכב"], car_return:["🅿️","החזרת רכב"],
+  attraction:["🎟️","אטרקציה"], food:["🍽️","אוכל/מסעדה"], meeting:["🤝","פגישה"],
+  checkin:["🛎️","צ'ק-אין"], checkout:["🧳","צ'ק-אאוט"], other:["📌","אחר"]
+};
+const STATUSES = {idea:"רעיון", planned:"מתוכנן", booked:"הוזמן", fixed:"עוגן קבוע"};
+const REGION_COLORS = ["#bfdbfe","#bbf7d0","#fde68a","#fecaca","#ddd6fe","#fbcfe8","#a5f3fc","#d9f99d"];
+const DOW = ["א׳","ב׳","ג׳","ד׳","ה׳","ו׳","שבת"];
+const CUR = {ILS:"₪", USD:"$", EUR:"€", JPY:"¥", GBP:"£"};
+
+const secret = window.__TRIP_SECRET || new URLSearchParams(location.search).get("trip");
+let sb=null, trip=null, regions=[], lodgings=[], items=[], days=[];
+let view = "gantt";
+
+/* ================= UTILS ================= */
+const $ = s=>document.querySelector(s);
+function toast(msg, err){ const t=$("#toast"); t.textContent=msg; t.style.background=err?"#b91c1c":"#111827";
+  t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none",2600); }
+function dISO(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function fromISO(s){ const [y,m,dd]=s.split("-").map(Number); return new Date(y,m-1,dd); }
+function addDays(iso,n){ const d=fromISO(iso); d.setDate(d.getDate()+n); return dISO(d); }
+function todayISO(){ return dISO(new Date()); }
+function nightsBetween(a,b){ return Math.round((fromISO(b)-fromISO(a))/86400000); }
+function fmtDate(iso){ const d=fromISO(iso); return d.getDate()+"."+(d.getMonth()+1); }
+function fmtTime(t){ return t? t.slice(0,5):""; }
+function hourOf(t){ return t? parseInt(t.slice(0,2),10) : null; }
+function cur(c){ return CUR[c]||c||""; }
+function esc(s){ return (s??"").toString().replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m])); }
+function num(v){ const n=parseFloat(v); return isNaN(n)?null:n; }
+
+/* ================= DATA ================= */
+async function loadAll(fromCache){
+  if(fromCache){
+    try{ const c=JSON.parse(localStorage.getItem("tripcache:"+secret)||"null");
+      if(c){ trip=c.trip; regions=c.regions; lodgings=c.lodgings; items=c.items; return true; } }catch(e){}
+    return false;
+  }
+  const {data:trips,error} = await sb.from("trips").select("*");
+  if(error) throw error;
+  if(!trips || !trips.length) return false;
+  trip = trips[0];
+  const [r,l,i] = await Promise.all([
+    sb.from("regions").select("*").eq("trip_id",trip.id).order("start_date"),
+    sb.from("lodgings").select("*").eq("trip_id",trip.id).order("check_in"),
+    sb.from("items").select("*").eq("trip_id",trip.id).order("date").order("start_time",{nullsFirst:true})
+  ]);
+  for(const q of [r,l,i]) if(q.error) throw q.error;
+  regions=r.data; lodgings=l.data; items=i.data;
+  localStorage.setItem("tripcache:"+secret, JSON.stringify({trip,regions,lodgings,items,at:Date.now()}));
+  return true;
+}
+function buildDays(){
+  days=[]; let d=trip.start_date;
+  while(d<=trip.end_date){ days.push(d); d=addDays(d,1); }
+}
+async function save(table,row,id){
+  let q;
+  if(id) q = sb.from(table).update(row).eq("id",id);
+  else   q = sb.from(table).insert({...row, trip_id:trip.id});
+  const {error} = await q;
+  if(error){ toast("שגיאה בשמירה: "+error.message, true); throw error; }
+  await refresh(); toast("נשמר ✓");
+}
+async function del(table,id){
+  const {error} = await sb.from(table).delete().eq("id",id);
+  if(error){ toast("שגיאה במחיקה: "+error.message, true); throw error; }
+  await refresh(); toast("נמחק");
+}
+async function refresh(){
+  const w=$("#ganttWrap"), sx=w.scrollLeft, sy=w.scrollTop;
+  await loadAll(false); buildDays(); render();
+  w.scrollLeft=sx; w.scrollTop=sy;
+}
+
+/* ================= RENDER ROOT ================= */
+function render(){
+  $("#tripTitle").innerHTML = esc(trip.name)+' <small>'+fmtDate(trip.start_date)+" – "+fmtDate(trip.end_date)+" · "+
+    nightsBetween(trip.start_date,trip.end_date)+" לילות</small>";
+  $("#tabs").style.display="flex"; $("#shareBtn").style.display=""; $("#refreshBtn").style.display="";
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("active",b.dataset.view===view));
+  $("#ganttWrap").style.display = view==="gantt"?"":"none";
+  $("#tripView").style.display  = view==="trip"?"":"none";
+  $("#costView").style.display  = view==="cost"?"":"none";
+  if(view==="gantt") renderGantt();
+  if(view==="trip") renderTrip();
+  if(view==="cost") renderCosts();
+}
+
+/* ================= GANTT ================= */
+function dayCol(iso){ return days.indexOf(iso); } // 0-based
+function renderGantt(){
+  const n=days.length, W=$("#ganttWrap");
+  document.documentElement.style.setProperty("--nDays", n);
+  const today=todayISO();
+  let h='<div class="grid" style="--nDays:'+n+'">';
+  h+='<div class="corner"></div>';
+  days.forEach(d=>{ const dt=fromISO(d);
+    h+='<div class="dayhead'+(d===today?" today":"")+'"><div class="dow">'+DOW[dt.getDay()]+'</div><div class="dt">'+fmtDate(d)+'</div></div>'; });
+
+  /* regions band */
+  h+='<div class="rowlabel">איפה<br>נמצאים</div>';
+  const covered=new Array(n).fill(false);
+  let bandCells="";
+  const sorted=[...regions].sort((a,b)=>a.start_date<b.start_date?-1:1);
+  for(const r of sorted){
+    const s=Math.max(0,dayCol(r.start_date)), eIso=r.end_date<trip.end_date?r.end_date:trip.end_date;
+    let e=dayCol(eIso); if(e<0) e=n-1;
+    if(dayCol(r.start_date)<0 && r.start_date>trip.end_date) continue;
+    for(let i=s;i<=e;i++) covered[i]=true;
+    bandCells+='<div class="regionblock" data-region="'+r.id+'" style="grid-column:'+(s+2)+' / '+(e+3)+';background:'+ (r.color||REGION_COLORS[0]) +'">'+esc(r.name)+' <span style="font-weight:400;font-size:11px;margin-inline-start:4px">('+(nightsBetween(r.start_date,r.end_date)||"0")+' ל׳)</span></div>';
+  }
+  for(let i=0;i<n;i++) if(!covered[i]) bandCells+='<div class="cell bandcell" data-addregion="'+days[i]+'" style="grid-column:'+(i+2)+'" title="הוספת אזור"></div>';
+  h+=bandCells;
+
+  /* all-day items ("איפה מבלים") */
+  h+='<div class="rowlabel">איפה<br>מבלים</div>';
+  days.forEach(d=>{
+    const list=items.filter(x=>x.date===d && !x.start_time);
+    h+='<div class="cell hourcell dropzone" data-date="'+d+'" data-hour="" style="min-height:40px">';
+    for(const it of list) h+=chip(it,false);
+    h+='</div>';
+  });
+
+  /* lodging band */
+  h+='<div class="rowlabel">איפה<br>ישנים</div>';
+  const lcov=new Array(n).fill(false);
+  let lcells="";
+  for(const l of lodgings){
+    const s=Math.max(0,dayCol(l.check_in));
+    let e=dayCol(addDays(l.check_out,-1)); if(e<0&&l.check_out>trip.end_date) e=n-1; if(e<0) continue; if(e>=n) e=n-1;
+    if(s>e) continue;
+    for(let i=s;i<=e;i++) lcov[i]=true;
+    lcells+='<div class="lodgeblock" data-lodge="'+l.id+'" style="grid-column:'+(s+2)+' / '+(e+3)+'"><div>🏨 '+esc(l.name)+'</div>'+
+      (l.cost?'<div class="cost">'+cur(l.currency)+Number(l.cost).toLocaleString()+' · '+nightsBetween(l.check_in,l.check_out)+' לילות</div>':"")+'</div>';
+  }
+  for(let i=0;i<n;i++) if(!lcov[i]) lcells+='<div class="cell bandcell" data-addlodge="'+days[i]+'" style="grid-column:'+(i+2)+'" title="הוספת לינה"></div>';
+  h+=lcells;
+
+  /* hour rows */
+  for(let hr=HOURS_FROM;hr<=HOURS_TO;hr++){
+    h+='<div class="rowlabel">'+String(hr).padStart(2,"0")+':00</div>';
+    for(const d of days){
+      const list=items.filter(x=>x.date===d && hourOf(x.start_time)===hr);
+      h+='<div class="cell hourcell dropzone" data-date="'+d+'" data-hour="'+hr+'">';
+      for(const it of list) h+=chip(it,true);
+      h+='</div>';
+    }
+  }
+  h+='</div>';
+  W.innerHTML=h;
+
+  /* events */
+  W.querySelectorAll("[data-region]").forEach(el=>el.onclick=()=>regionModal(regions.find(r=>r.id===el.dataset.region)));
+  W.querySelectorAll("[data-addregion]").forEach(el=>el.onclick=()=>regionModal(null,el.dataset.addregion));
+  W.querySelectorAll("[data-lodge]").forEach(el=>el.onclick=()=>lodgeModal(lodgings.find(l=>l.id===el.dataset.lodge)));
+  W.querySelectorAll("[data-addlodge]").forEach(el=>el.onclick=()=>lodgeModal(null,el.dataset.addlodge));
+  W.querySelectorAll(".hourcell").forEach(el=>{
+    el.onclick=e=>{ if(e.target.closest(".chip")) return;
+      itemModal(null, el.dataset.date, el.dataset.hour===""?null:parseInt(el.dataset.hour)); };
+    el.ondragover=e=>{e.preventDefault(); el.classList.add("dragover");};
+    el.ondragleave=()=>el.classList.remove("dragover");
+    el.ondrop=async e=>{ e.preventDefault(); el.classList.remove("dragover");
+      const id=e.dataTransfer.getData("text/plain"); const it=items.find(x=>x.id===id); if(!it) return;
+      const hr=el.dataset.hour; const patch={date:el.dataset.date};
+      if(hr===""){ patch.start_time=null; patch.end_time=null; }
+      else{ const old=hourOf(it.start_time); patch.start_time=String(hr).padStart(2,"0")+":"+(it.start_time?it.start_time.slice(3,5):"00");
+        if(it.end_time&&old!=null){ const dur=hourOf(it.end_time)-old; const eh=parseInt(hr)+dur;
+          patch.end_time=(eh<=23?String(eh).padStart(2,"0"):"23")+it.end_time.slice(2); } }
+      await save("items",patch,id); };
+  });
+  W.querySelectorAll(".chip").forEach(el=>{
+    el.onclick=e=>{ e.stopPropagation(); itemModal(items.find(x=>x.id===el.dataset.item)); };
+    el.ondragstart=e=>e.dataTransfer.setData("text/plain", el.dataset.item);
+  });
+  /* first render: scroll to today */
+  if(!W._scrolled){ W._scrolled=true;
+    const t=W.querySelector(".dayhead.today"); if(t) t.scrollIntoView({inline:"center",block:"nearest"}); }
+}
+function chip(it, withTime){
+  const [ic]=TYPES[it.type]||TYPES.other;
+  let time = withTime&&it.start_time ? fmtTime(it.start_time)+(it.end_time?"–"+fmtTime(it.end_time):"") : "";
+  return '<div class="chip '+it.status+'" draggable="true" data-item="'+it.id+'">'+
+    (time?'<span class="t">'+time+"</span> ":"")+ic+" "+esc(it.title)+'</div>';
+}
+
+/* ================= TRIP MODE ================= */
+function renderTrip(){
+  const t=todayISO();
+  const now=new Date(); const nowMin=now.getHours()*60+now.getMinutes();
+  const inTrip = t>=trip.start_date && t<=trip.end_date;
+  let h="";
+  if(!inTrip){
+    const dd=nightsBetween(t,trip.start_date);
+    h+='<div class="card" style="text-align:center"><h3>'+(dd>0?"עוד "+dd+" ימים לטיול! 🎉":"הטיול הסתיים 🏠")+'</h3>'+
+       '<div class="empty">'+esc(trip.destination||"")+' · '+fmtDate(trip.start_date)+" – "+fmtDate(trip.end_date)+'</div></div>';
+  }
+  const focusDay = inTrip? t : trip.start_date;
+  const sleep=lodgings.find(l=>l.check_in<=focusDay && focusDay<addDays(l.check_out,0) && focusDay<l.check_out);
+  if(sleep){
+    h+='<div class="card sleepcard"><h3>🏨 '+(inTrip?"הלילה ישנים ב":"לילה ראשון ב")+'־'+esc(sleep.name)+'</h3>';
+    if(sleep.address) h+='<div class="agitem"><div class="body">📍 <a target="_blank" rel="noopener noreferrer" href="https://maps.google.com/?q='+encodeURIComponent(sleep.address)+'">'+esc(sleep.address)+'</a></div></div>';
+    if(sleep.booking_ref) h+='<div class="empty" style="text-align:right">מס׳ הזמנה: '+esc(sleep.booking_ref)+'</div>';
+    h+='</div>';
+  }
+  const daySection=(iso,label)=>{
+    const list=items.filter(x=>x.date===iso).sort((a,b)=>(a.start_time||"00")<(b.start_time||"00")?-1:1);
+    let s='<div class="card"><h3>'+label+' <span class="sub">'+DOW[fromISO(iso).getDay()]+" "+fmtDate(iso)+'</span></h3>';
+    if(!list.length) s+='<div class="empty">אין תכנון עדיין ליום זה</div>';
+    for(const it of list){
+      const [ic,tn]=TYPES[it.type]||TYPES.other;
+      const past = iso===t && it.end_time && hourOf(it.end_time)*60 < nowMin;
+      s+='<div class="agitem" style="'+(past?"opacity:.45":"")+'"><div class="time">'+(it.start_time?fmtTime(it.start_time):"—")+'</div>'+
+        '<div class="body"><div class="title">'+ic+" "+esc(it.title)+'<span class="badge '+it.status+'">'+STATUSES[it.status]+'</span></div>'+
+        '<div class="meta">'+tn+
+        (it.location?' · <a target="_blank" rel="noopener noreferrer" href="https://maps.google.com/?q='+encodeURIComponent(it.location)+'">'+esc(it.location)+'</a>':"")+
+        (it.booking_ref?' · הזמנה '+esc(it.booking_ref):"")+
+        (it.url?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(it.url)+'">לינק</a>':"")+
+        (it.notes?'<br>'+esc(it.notes):"")+'</div></div></div>';
+    }
+    return s+'</div>';
+  };
+  h+=daySection(focusDay, inTrip?"היום":"יום ראשון של הטיול");
+  const next=addDays(focusDay,1);
+  if(next<=trip.end_date) h+=daySection(next,"מחר");
+  /* upcoming days summary */
+  let up='<div class="card"><h3>בהמשך</h3>';
+  let any=false;
+  for(let d=addDays(next,1); d<=trip.end_date; d=addDays(d,1)){
+    const reg=regions.find(r=>r.start_date<=d&&d<=r.end_date);
+    const allday=items.filter(x=>x.date===d&&!x.start_time).map(x=>x.title);
+    const timed=items.filter(x=>x.date===d&&x.start_time);
+    const l=lodgings.find(x=>x.check_in<=d&&d<x.check_out);
+    up+='<div class="agitem"><div class="time" style="font-size:12px">'+DOW[fromISO(d).getDay()]+' '+fmtDate(d)+'</div><div class="body"><div>'+
+      (reg?'<b>'+esc(reg.name)+'</b> · ':"")+esc(allday.join(", ")||(timed.length?timed.length+" פעילויות":"פנוי"))+'</div>'+
+      (l?'<div class="meta">🏨 '+esc(l.name)+'</div>':"")+'</div></div>';
+    any=true;
+  }
+  if(any) h+=up+'</div>';
+  $("#tripView").innerHTML=h;
+}
+
+/* ================= COSTS ================= */
+function renderCosts(){
+  const groups={};
+  const add=(k,c,curr)=>{ if(c==null)return; const key=curr||"ILS"; groups[k]=groups[k]||{}; groups[k][key]=(groups[k][key]||0)+Number(c); };
+  let rows="";
+  let l_rows="";
+  for(const l of lodgings){ add("לינה",l.cost,l.currency);
+    l_rows+='<tr><td>🏨 '+esc(l.name)+'</td><td>'+nightsBetween(l.check_in,l.check_out)+' לילות</td><td>'+(l.cost?cur(l.currency)+Number(l.cost).toLocaleString():"—")+'</td></tr>'; }
+  for(const it of items){ if(it.cost!=null){
+    const label={flight:"טיסות",train:"תחבורה",drive:"תחבורה",car_pickup:"רכב",car_return:"רכב",attraction:"אטרקציות",food:"אוכל",meeting:"אחר"}[it.type]||"אחר";
+    add(label,it.cost,it.currency); } }
+  const fmt=o=>Object.entries(o).map(([c,v])=>cur(c)+v.toLocaleString()).join(" + ");
+  const totals={};
+  for(const g of Object.values(groups)) for(const [c,v] of Object.entries(g)) totals[c]=(totals[c]||0)+v;
+  for(const [k,v] of Object.entries(groups)) rows+='<tr><td>'+k+'</td><td></td><td>'+fmt(v)+'</td></tr>';
+  $("#costView").innerHTML='<div class="card"><h3>פירוט לינה</h3><table class="costs">'+ (l_rows||'<tr><td class="empty">אין לינות עדיין</td></tr>') +'</table></div>'+
+    '<div class="card"><h3>סיכום הוצאות</h3><table class="costs">'+(rows||'<tr><td class="empty">אין עלויות עדיין</td></tr>')+
+    (Object.keys(totals).length?'<tr class="total"><td>סה״כ</td><td></td><td>'+fmt(totals)+'</td></tr>':"")+'</table>'+
+    '<div class="empty" style="font-size:11px">* עלויות טיסה, רכב ואטרקציות נלקחות מהמשבצות בגאנט (שדה עלות)</div></div>';
+}
+
+/* ================= MODALS ================= */
+function openModal(html){ $("#modal").innerHTML=html; $("#overlay").classList.add("open"); }
+function closeModal(){ $("#overlay").classList.remove("open"); }
+$("#overlay").addEventListener("click",e=>{ if(e.target.id==="overlay") closeModal(); });
+
+function itemModal(it, date, hour){
+  const isNew=!it;
+  it = it || {date, start_time: hour!=null?String(hour).padStart(2,"0")+":00":null, type:"attraction", status:"planned"};
+  const typeOpts=Object.entries(TYPES).map(([k,[ic,n]])=>'<option value="'+k+'"'+(it.type===k?" selected":"")+'>'+ic+" "+n+'</option>').join("");
+  const stOpts=Object.entries(STATUSES).map(([k,n])=>'<option value="'+k+'"'+(it.status===k?" selected":"")+'>'+n+'</option>').join("");
+  openModal('<h2>'+(isNew?"פעילות חדשה":"עריכת פעילות")+'</h2>'+
+   '<div class="frow"><label>כותרת<input id="f_title" value="'+esc(it.title||"")+'" autofocus></label></div>'+
+   '<div class="frow"><label>תאריך<input id="f_date" type="date" min="'+trip.start_date+'" max="'+trip.end_date+'" value="'+it.date+'"></label>'+
+   '<label>משעה (ריק = כל היום)<input id="f_start" type="time" value="'+(it.start_time?fmtTime(it.start_time):"")+'"></label>'+
+   '<label>עד שעה<input id="f_end" type="time" value="'+(it.end_time?fmtTime(it.end_time):"")+'"></label></div>'+
+   '<div class="frow"><label>סוג<select id="f_type">'+typeOpts+'</select></label>'+
+   '<label>סטטוס<select id="f_status">'+stOpts+'</select></label></div>'+
+   '<div class="frow"><label>מיקום/כתובת<input id="f_loc" value="'+esc(it.location||"")+'"></label></div>'+
+   '<div class="frow"><label>עלות<input id="f_cost" type="number" step="0.01" value="'+(it.cost??"")+'"></label>'+
+   '<label>מטבע<select id="f_cur">'+["ILS","USD","EUR","JPY","GBP"].map(c=>'<option'+((it.currency||"ILS")===c?" selected":"")+'>'+c+'</option>').join("")+'</select></label>'+
+   '<label>מס׳ הזמנה<input id="f_ref" value="'+esc(it.booking_ref||"")+'"></label></div>'+
+   '<div class="frow"><label>קישור<input id="f_url" value="'+esc(it.url||"")+'"></label></div>'+
+   '<div class="frow"><label>הערות<textarea id="f_notes">'+esc(it.notes||"")+'</textarea></label></div>'+
+   '<div class="mbtns">'+(isNew?"":'<button class="btn danger" id="f_del">מחיקה</button>')+
+   '<button class="btn ghost" onclick="closeModal()">ביטול</button>'+
+   '<button class="btn primary" id="f_save">שמירה</button></div>');
+  $("#f_save").onclick=async()=>{
+    const row={ title:$("#f_title").value.trim(), date:$("#f_date").value,
+      start_time:$("#f_start").value||null, end_time:$("#f_end").value||null,
+      type:$("#f_type").value, status:$("#f_status").value, location:$("#f_loc").value.trim()||null,
+      cost:num($("#f_cost").value), currency:$("#f_cur").value, booking_ref:$("#f_ref").value.trim()||null,
+      url:$("#f_url").value.trim()||null, notes:$("#f_notes").value.trim()||null };
+    if(!row.title){ toast("חסרה כותרת",true); return; }
+    closeModal(); await save("items",row,it.id);
+  };
+  if(!isNew) $("#f_del").onclick=async()=>{ closeModal(); await del("items",it.id); };
+}
+
+function lodgeModal(l, dayIso){
+  const isNew=!l;
+  l = l || {check_in:dayIso, check_out:addDays(dayIso,1)};
+  openModal('<h2>'+(isNew?"לינה חדשה":"עריכת לינה")+'</h2>'+
+   '<div class="frow"><label>שם המקום<input id="f_name" value="'+esc(l.name||"")+'"></label></div>'+
+   '<div class="frow"><label>צ׳ק-אין<input id="f_in" type="date" value="'+l.check_in+'"></label>'+
+   '<label>צ׳ק-אאוט<input id="f_out" type="date" value="'+l.check_out+'"></label></div>'+
+   '<div class="frow"><label>עלות<input id="f_cost" type="number" step="0.01" value="'+(l.cost??"")+'"></label>'+
+   '<label>מטבע<select id="f_cur">'+["ILS","USD","EUR","JPY","GBP"].map(c=>'<option'+((l.currency||"ILS")===c?" selected":"")+'>'+c+'</option>').join("")+'</select></label>'+
+   '<label>מס׳ הזמנה<input id="f_ref" value="'+esc(l.booking_ref||"")+'"></label></div>'+
+   '<div class="frow"><label>כתובת<input id="f_addr" value="'+esc(l.address||"")+'"></label></div>'+
+   '<div class="frow"><label>קישור<input id="f_url" value="'+esc(l.url||"")+'"></label></div>'+
+   '<div class="frow"><label>הערות<textarea id="f_notes">'+esc(l.notes||"")+'</textarea></label></div>'+
+   '<div class="mbtns">'+(isNew?"":'<button class="btn danger" id="f_del">מחיקה</button>')+
+   '<button class="btn ghost" onclick="closeModal()">ביטול</button>'+
+   '<button class="btn primary" id="f_save">שמירה</button></div>');
+  $("#f_save").onclick=async()=>{
+    const row={ name:$("#f_name").value.trim(), check_in:$("#f_in").value, check_out:$("#f_out").value,
+      cost:num($("#f_cost").value), currency:$("#f_cur").value, booking_ref:$("#f_ref").value.trim()||null,
+      address:$("#f_addr").value.trim()||null, url:$("#f_url").value.trim()||null, notes:$("#f_notes").value.trim()||null };
+    if(!row.name){ toast("חסר שם",true); return; }
+    if(row.check_out<=row.check_in){ toast("צ׳ק-אאוט חייב להיות אחרי צ׳ק-אין",true); return; }
+    closeModal(); await save("lodgings",row,l.id);
+  };
+  if(!isNew) $("#f_del").onclick=async()=>{ closeModal(); await del("lodgings",l.id); };
+}
+
+function regionModal(r, dayIso){
+  const isNew=!r;
+  r = r || {name:"", start_date:dayIso, end_date:addDays(dayIso,1), color:REGION_COLORS[regions.length%REGION_COLORS.length]};
+  const colors=REGION_COLORS.map(c=>'<span data-c="'+c+'" class="'+(c===(r.color||"")?"sel":"")+'" style="background:'+c+'"></span>').join("");
+  const sortedR=[...regions].sort((a,b)=>a.start_date<b.start_date?-1:1);
+  const nextR=isNew?null:sortedR.find(x=>x.start_date>=r.end_date&&x.id!==r.id);
+  openModal('<h2>'+(isNew?"אזור חדש":"עריכת אזור")+'</h2>'+
+   '<div class="frow"><label>שם האזור (טוקיו, קיוטו...)<input id="f_name" value="'+esc(r.name)+'"></label></div>'+
+   '<div class="frow"><label>מתאריך<input id="f_s" type="date" value="'+r.start_date+'"></label>'+
+   '<label>עד תאריך (לילה אחרון)<input id="f_e" type="date" value="'+r.end_date+'"></label></div>'+
+   (nextR?'<div class="nudge">לילות: <button id="n_minus">− לילה</button><button id="n_plus">+ לילה</button>'+
+     '<span style="color:var(--muted);font-size:12px">מזיז גם את "'+esc(nextR.name)+'"</span></div>':"")+
+   '<div class="frow"><label>צבע<div class="colorpick" id="f_colors">'+colors+'</div></label></div>'+
+   '<div class="mbtns">'+(isNew?"":'<button class="btn danger" id="f_del">מחיקה</button>')+
+   '<button class="btn ghost" onclick="closeModal()">ביטול</button>'+
+   '<button class="btn primary" id="f_save">שמירה</button></div>');
+  let color=r.color;
+  $("#f_colors").querySelectorAll("span").forEach(el=>el.onclick=()=>{
+    color=el.dataset.c; $("#f_colors").querySelectorAll("span").forEach(x=>x.classList.remove("sel")); el.classList.add("sel"); });
+  const nudge=async dir=>{
+    const newEnd=addDays($("#f_e").value,dir);
+    if(newEnd<=$("#f_s").value){ toast("אזור חייב לפחות לילה אחד",true); return; }
+    closeModal();
+    await sb.from("regions").update({end_date:newEnd}).eq("id",r.id);
+    if(nextR){ const ns=addDays(nextR.start_date,dir);
+      if(ns<nextR.end_date) await sb.from("regions").update({start_date:ns}).eq("id",nextR.id); }
+    await refresh(); toast(dir>0?"נוסף לילה":"ירד לילה");
+  };
+  if(nextR){ $("#n_plus").onclick=()=>nudge(1); $("#n_minus").onclick=()=>nudge(-1); }
+  $("#f_save").onclick=async()=>{
+    const row={name:$("#f_name").value.trim(), start_date:$("#f_s").value, end_date:$("#f_e").value, color};
+    if(!row.name){ toast("חסר שם",true); return; }
+    closeModal(); await save("regions",row,r.id);
+  };
+  if(!isNew) $("#f_del").onclick=async()=>{ closeModal(); await del("regions",r.id); };
+}
+
+/* ================= INIT ================= */
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ view=b.dataset.view; render(); });
+$("#refreshBtn").onclick=()=>refresh().catch(()=>toast("שגיאה ברענון",true));
+$("#shareBtn").onclick=async()=>{
+  const url=SHARE_BASE+"?trip="+secret;
+  if(navigator.share){ try{ await navigator.share({title:trip?trip.name:"טיול", url}); return;}catch(e){} }
+  await navigator.clipboard.writeText(url); toast("הלינק הועתק 🔗");
+};
+
+(async function init(){
+  if(!secret){ $("#splash").style.display="block"; return; }
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {global:{headers:{"x-trip-secret":secret}}});
+  /* cache-first for instant load / offline */
+  const cached = await loadAll(true);
+  if(cached){ buildDays(); const t=todayISO();
+    view = (t>=trip.start_date&&t<=trip.end_date) ? "trip" : "gantt"; render(); }
+  try{
+    const ok = await loadAll(false);
+    if(!ok){ $("#splash").style.display="block";
+      $("#splash").innerHTML="<h1>🤔 טיול לא נמצא</h1><p>הלינק לא תקין או שהטיול נמחק.</p>"; return; }
+    $("#offlineNote").style.display="none";
+    buildDays();
+    if(!cached){ const t=todayISO(); view = (t>=trip.start_date&&t<=trip.end_date) ? "trip" : "gantt"; }
+    render();
+  }catch(e){
+    if(cached){ $("#offlineNote").style.display="block"; }
+    else{ $("#splash").style.display="block";
+      $("#splash").innerHTML="<h1>שגיאת חיבור</h1><p>"+esc(e.message||e)+"</p>"; }
+  }
+})();
+</script>
+</body>
+</html>
