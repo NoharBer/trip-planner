@@ -314,7 +314,7 @@ function render(){
   document.querySelectorAll("#modes button").forEach(b=>b.classList.toggle("active",b.dataset.mode===mode));
   const tabs = mode==="plan"
     ? [["gantt","📅 גאנט"],["cost","💰 הוצאות"]]
-    : [["day","🧭 היום"],["map","🗺️ מפה"],["docs","📎 מסמכים"],["notes","💬 הערות"]];
+    : [["day","🧭 היום"],["docs","📎 מסמכים"],["notes","💬 הערות"]];
   $("#tabs").innerHTML = tabs.map(([v,l])=>'<button data-view="'+v+'"'+(v===view?' class="active"':'')+'>'+l+'</button>').join("");
   document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ view=b.dataset.view; render(); });
   $("#ganttWrap").style.display = view==="gantt"?"":"none";
@@ -624,12 +624,56 @@ function dayItems(iso){
   return items.filter(i=>i.date===iso)
     .sort((a,b)=>(a.start_time||"").localeCompare(b.start_time||""));
 }
+function buildDayMap(){
+  if(!geo) return null;
+  const NS="http://www.w3.org/2000/svg", el=(t,a)=>{const n=document.createElementNS(NS,t);
+    for(const k in (a||{})) n.setAttribute(k,a[k]); return n;};
+  const pth=pts=>pts.map((q,i)=>(i?"L":"M")+q[0]+" "+q[1]).join("");
+  const dnum=execDayIndex(runDay), D=geo.days?geo.days[String(dnum)]:null;
+  const SM=window.innerWidth<700;
+  const svg=el("svg",{viewBox:"0 0 "+geo.W+" "+geo.H,role:"img","aria-label":"מפת המסלול היומי"});
+  svg.appendChild(el("rect",{x:0,y:0,width:geo.W,height:geo.H,fill:"#cfe3ee"}));
+  if(geo.grat){ const g=el("g",{stroke:"#b3d0de","stroke-width":.8,opacity:.6});
+    (geo.grat.x||[]).forEach(v=>g.appendChild(el("line",{x1:v.x,y1:0,x2:v.x,y2:geo.H})));
+    (geo.grat.y||[]).forEach(v=>g.appendChild(el("line",{x1:0,y1:v.y,x2:geo.W,y2:v.y})));
+    svg.appendChild(g); }
+  svg.appendChild(el("path",{d:pth(geo.island)+"Z",fill:"#f8f3e8",stroke:"#b49f7e","stroke-width":1.3,"stroke-linejoin":"round"}));
+  const seen=[], marks=[];
+  if(D){ const g=el("g",{fill:"none","stroke-linecap":"round","stroke-linejoin":"round"});
+    D.legs.forEach(L=>{ const q=el("path",{d:pth(L.pts),stroke:"#2563eb","stroke-width":4.2});
+      if(L.ferry){ q.setAttribute("stroke-dasharray","9 8"); q.setAttribute("opacity",".85"); }
+      g.appendChild(q); });
+    svg.appendChild(g);
+    const keys=[]; D.legs.forEach(L=>{keys.push(L.a);keys.push(L.b);});
+    [...new Set(keys)].forEach(k=>{ const P=geo.places[k]; if(!P) return;
+      if(seen.some(v=>Math.abs(v[0]-P.xy[0])<26 && Math.abs(v[1]-P.xy[1])<20)) return;
+      seen.push(P.xy); marks.push([k,P.xy]); });
+  }
+  const mg=el("g");
+  marks.forEach(pair=>{ const k=pair[0], xy=pair[1];
+    mg.appendChild(el("circle",{cx:xy[0],cy:xy[1],r:SM?7.6:5.4,fill:"#f8f3e8",stroke:"#2563eb","stroke-width":SM?4:3}));
+    const right=xy[0]>geo.W*0.52;
+    const t=el("text",{x:xy[0]+(right?-(SM?16:12):(SM?16:12)),y:xy[1]+(SM?6:4.5),
+      "text-anchor":right?"end":"start",fill:"#0f2e3c","font-size":SM?30:18.5,"font-weight":600,direction:"rtl"});
+    t.textContent=(geo.names&&geo.names[k])||k;
+    const halo=t.cloneNode(true); halo.setAttribute("stroke","#f8f3e8");
+    halo.setAttribute("stroke-width",SM?6.5:4.5); halo.setAttribute("stroke-linejoin","round");
+    mg.appendChild(halo); mg.appendChild(t);
+  });
+  svg.appendChild(mg);
+  return {svg:svg, total: D?D.total:null};
+}
 function renderExecDay(){
   const list=dayItems(runDay), allday=list.filter(i=>!i.start_time), timed=list.filter(i=>i.start_time);
   const reg=regions.find(r=>runDay>=r.start_date && runDay<r.end_date);
   const lodge=lodgings.find(l=>runDay>=l.check_in && runDay<l.check_out);
+  const map=buildDayMap();
   let h=execRail();
-  h+='<div style="margin:2px 0 10px">';
+  if(map){
+    h+='<div id="mapWrap"></div>';
+    h+='<div class="maplegend">'+(map.total!=null?'סה״כ '+Math.floor(map.total/60)+':'+String(map.total%60).padStart(2,"0")+' שעות ברכב היום · ':'')+'קו מקווקו = הפלגה</div>';
+  }
+  h+='<div style="margin:8px 0 10px">';
   if(reg) h+='<span class="allday" style="background:'+esc(reg.color||"#eee")+'">📍 '+esc(reg.name)+'</span> ';
   allday.forEach(i=>{ const ae=/^\p{Extended_Pictographic}/u.test(i.title||"");
     h+='<span class="allday">'+(ae?"":(TYPES[i.type]||["📌"])[0]+" ")+esc(i.title)+'</span> '; });
@@ -643,7 +687,6 @@ function renderExecDay(){
       const ic=hasEmoji ? "" : (TYPES[i.type]||["📌"])[0]+" ";
       const bits=[];
       if(i.location) bits.push("📍 "+i.location);
-      if(i.cost) bits.push("💰 "+i.cost+" "+cur(i.currency));
       if(i.booking_ref) bits.push("🎫 "+i.booking_ref);
       h+='<div class="tlrow"><div class="tt">'+fmtTime(i.start_time)+'</div>'+
          '<div class="tg"><span class="dot"'+(i.status==="fixed"?' style="background:var(--accent)"':'')+'></span></div>'+
@@ -656,11 +699,12 @@ function renderExecDay(){
     h+='</div>';
   }
   if(lodge) h+='<div class="tl"><div class="doc"><div class="dt"><b>🛏️ '+esc(lodge.name)+'</b>'+
-    '<span>'+esc(lodge.address||"")+(lodge.booking_ref?" · "+esc(lodge.booking_ref):"")+'</span></div>'+
+    '<span>'+esc(lodge.address||"")+'</span></div>'+
     (lodge.url?'<a href="'+esc(lodge.url)+'" target="_blank" rel="noopener noreferrer">פתיחה ↗</a>':'')+'</div></div>';
-  const dayDocs=docs.filter(d=>!d.date || d.date===runDay);
+  const dayDocs=docs.filter(d=>d.date===runDay);
   if(dayDocs.length) h+='<div class="tl">'+dayDocs.map(docRow).join("")+'</div>';
   $("#execView").innerHTML=h;
+  if(map) $("#mapWrap").appendChild(map.svg);
   wireDocLinks();
   document.querySelectorAll("#execRail button").forEach(b=>b.onclick=()=>{ runDay=b.dataset.d; renderExec(); });
   const act=document.querySelector("#execRail button.active"); if(act) act.scrollIntoView({block:"nearest",inline:"center"});
@@ -723,56 +767,10 @@ function noteModal(){
     await refresh(); toast("נשלח ל-Claude ✓");
   };
 }
-function renderExecMap(){
-  if(!geo){ $("#execView").innerHTML=execRail()+
-    '<div class="tl"><div class="empty" style="padding:20px 0;text-align:center">אין עדיין מפה לטיול הזה.<br>אפשר לבקש מ-Claude לייצר אותה.</div></div>';
-    document.querySelectorAll("#execRail button").forEach(b=>b.onclick=()=>{ runDay=b.dataset.d; renderExec(); });
-    return; }
-  const NS="http://www.w3.org/2000/svg", el=(t,a)=>{const n=document.createElementNS(NS,t);
-    for(const k in (a||{})) n.setAttribute(k,a[k]); return n;};
-  const pth=pts=>pts.map((q,i)=>(i?"L":"M")+q[0]+" "+q[1]).join("");
-  const dnum=execDayIndex(runDay), D=geo.days?geo.days[String(dnum)]:null;
-  const SM=window.innerWidth<700;
-  const svg=el("svg",{viewBox:"0 0 "+geo.W+" "+geo.H,role:"img","aria-label":"מפת המסלול"});
-  svg.appendChild(el("rect",{x:0,y:0,width:geo.W,height:geo.H,fill:"#cfe3ee"}));
-  if(geo.grat){ const g=el("g",{stroke:"#b3d0de","stroke-width":.8,opacity:.6});
-    (geo.grat.x||[]).forEach(v=>g.appendChild(el("line",{x1:v.x,y1:0,x2:v.x,y2:geo.H})));
-    (geo.grat.y||[]).forEach(v=>g.appendChild(el("line",{x1:0,y1:v.y,x2:geo.W,y2:v.y})));
-    svg.appendChild(g); }
-  svg.appendChild(el("path",{d:pth(geo.island)+"Z",fill:"#f8f3e8",stroke:"#b49f7e","stroke-width":1.3,"stroke-linejoin":"round"}));
-  const seen=[], marks=[];
-  if(D){ const g=el("g",{fill:"none","stroke-linecap":"round","stroke-linejoin":"round"});
-    D.legs.forEach(L=>{ const q=el("path",{d:pth(L.pts),stroke:"#2563eb","stroke-width":4.2});
-      if(L.ferry){ q.setAttribute("stroke-dasharray","9 8"); q.setAttribute("opacity",".85"); }
-      g.appendChild(q); });
-    svg.appendChild(g);
-    const keys=[]; D.legs.forEach(L=>{keys.push(L.a);keys.push(L.b);});
-    [...new Set(keys)].forEach(k=>{ const P=geo.places[k]; if(!P) return;
-      if(seen.some(v=>Math.abs(v[0]-P.xy[0])<26 && Math.abs(v[1]-P.xy[1])<20)) return;
-      seen.push(P.xy); marks.push([k,P.xy]); });
-  }
-  const mg=el("g");
-  marks.forEach(pair=>{ const k=pair[0], xy=pair[1];
-    mg.appendChild(el("circle",{cx:xy[0],cy:xy[1],r:SM?7.6:5.4,fill:"#f8f3e8",stroke:"#2563eb","stroke-width":SM?4:3}));
-    const right=xy[0]>geo.W*0.52;
-    const t=el("text",{x:xy[0]+(right?-(SM?16:12):(SM?16:12)),y:xy[1]+(SM?6:4.5),
-      "text-anchor":right?"end":"start",fill:"#0f2e3c","font-size":SM?30:18.5,"font-weight":600,direction:"rtl"});
-    t.textContent=(geo.names&&geo.names[k])||k;
-    const halo=t.cloneNode(true); halo.setAttribute("stroke","#f8f3e8");
-    halo.setAttribute("stroke-width",SM?6.5:4.5); halo.setAttribute("stroke-linejoin","round");
-    mg.appendChild(halo); mg.appendChild(t);
-  });
-  svg.appendChild(mg);
-  $("#execView").innerHTML=execRail()+'<div id="mapWrap"></div>'+
-    '<div class="maplegend">קו רציף = נסיעה בכביש · קו מקווקו = הפלגה'+
-    (D?' · סה״כ '+Math.floor(D.total/60)+':'+String(D.total%60).padStart(2,"0")+' שעות ברכב':'')+'</div>';
-  $("#mapWrap").appendChild(svg);
-  document.querySelectorAll("#execRail button").forEach(b=>b.onclick=()=>{ runDay=b.dataset.d; renderExec(); });
-}
 function renderExec(){
   if(!runDay) runDay=defaultRunDay();
+  if(view==="map") view="day";
   if(view==="day") renderExecDay();
-  else if(view==="map") renderExecMap();
   else if(view==="docs") renderExecDocs();
   else if(view==="notes") renderExecNotes();
 }
