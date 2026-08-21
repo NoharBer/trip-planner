@@ -661,19 +661,39 @@ function renderExecDay(){
   const dayDocs=docs.filter(d=>!d.date || d.date===runDay);
   if(dayDocs.length) h+='<div class="tl">'+dayDocs.map(docRow).join("")+'</div>';
   $("#execView").innerHTML=h;
+  wireDocLinks();
   document.querySelectorAll("#execRail button").forEach(b=>b.onclick=()=>{ runDay=b.dataset.d; renderExec(); });
   const act=document.querySelector("#execRail button.active"); if(act) act.scrollIntoView({block:"nearest",inline:"center"});
 }
 function docRow(d){
   const meta=[d.ref?"🎫 "+d.ref:"", d.phone?"☎️ "+d.phone:""].filter(Boolean).join("  ·  ");
+  const stored = d.url && d.url.indexOf("storage:")===0;
+  let open="";
+  if(stored) open='<a href="#" data-file="'+esc(d.url.slice(8))+'">פתיחה ↗</a>';
+  else if(d.url) open='<a href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer">פתיחה ↗</a>';
   return '<div class="doc"><div class="dt"><b>'+esc(d.title)+'</b>'+(meta?'<span>'+esc(meta)+'</span>':'')+'</div>'+
-    (d.url?'<a href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer">פתיחה ↗</a>':'')+
-    (d.phone?'<a href="tel:'+esc(d.phone.replace(/[^0-9+]/g,""))+'">חיוג</a>':'')+'</div>';
+    open+(d.phone?'<a href="tel:'+esc(d.phone.replace(/[^0-9+]/g,""))+'">חיוג</a>':'')+'</div>';
+}
+/* files live in a private bucket — fetched with the trip secret, never a public link */
+async function openStoredFile(path){
+  toast("פותח…");
+  const slash=path.indexOf("/");
+  const bucket=path.slice(0,slash), key=path.slice(slash+1);
+  const {data,error}=await sb.storage.from(bucket).download(key);
+  if(error||!data){ toast("לא הצלחתי לפתוח את הקובץ",true); return; }
+  const u=URL.createObjectURL(data);
+  window.open(u,"_blank","noopener");
+  setTimeout(()=>URL.revokeObjectURL(u),60000);
+}
+function wireDocLinks(){
+  document.querySelectorAll('.doc a[data-file]').forEach(a=>a.onclick=e=>{
+    e.preventDefault(); openStoredFile(a.dataset.file); });
 }
 function renderExecDocs(){
   $("#execView").innerHTML = docs.length
     ? '<div class="tl">'+docs.map(docRow).join("")+'</div>'
     : '<div class="tl"><div class="empty" style="padding:20px 0;text-align:center">אין עדיין מסמכים.<br>אפשר לבקש מ-Claude להוסיף בורדינג פס, שובר רכב או פוליסה.</div></div>';
+  wireDocLinks();
 }
 function renderExecNotes(){
   let h='<div style="margin-bottom:10px"><button class="iconbtn" id="addNoteBtn" style="width:100%;padding:11px">💬 הערה חדשה</button></div>';
