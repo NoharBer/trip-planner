@@ -7,6 +7,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>מתכנן הטיולים</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <style>
   :root{
     --bg:#f6f7fb; --card:#ffffff; --line:#e3e6ee; --text:#1c2333; --muted:#6b7280;
@@ -177,8 +179,14 @@
     background:var(--text);color:#fff;border-radius:999px;padding:13px 20px;font:inherit;font-size:14px;
     font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.28);display:none}
   #mapWrap{background:#cfe3ee;border:1px solid var(--line);border-radius:12px;padding:6px;direction:ltr;overflow:hidden}
-  #mapWrap svg{display:block;width:100%;height:auto}
+  #mapWrap:not(.tiles)>svg{display:block;width:100%;height:auto}
   .maplegend{font-size:11.5px;color:var(--muted);margin-top:7px;text-align:center}
+  #mapWrap.tiles{height:360px;padding:0}
+  @media(min-width:700px){ #mapWrap.tiles{height:460px} }
+  .mapname{background:rgba(255,255,255,.9);border:0;box-shadow:0 1px 2px rgba(0,0,0,.18);
+    font-weight:600;font-size:12px;color:#0f2e3c;direction:rtl;padding:1px 6px;border-radius:5px;
+    white-space:nowrap}
+  .mapname:before{display:none}
 
 </style>
 </head>
@@ -624,44 +632,98 @@ function dayItems(iso){
   return items.filter(i=>i.date===iso)
     .sort((a,b)=>(a.start_time||"").localeCompare(b.start_time||""));
 }
+/* Primary renderer: real OSM street tiles. Returns false when it cannot run
+   (Leaflet blocked/offline, or no wgs data for this day) so the caller draws the SVG. */
+function mountTileMap(host){
+  const dnum=execDayIndex(runDay);
+  const Wd=(geo&&geo.wgs&&geo.wgs.days)?geo.wgs.days[String(dnum)]:null;
+  if(typeof L==="undefined" || !Wd || !Wd.legs || !Wd.legs.length) return false;
+  let m;
+  host.classList.add("tiles");
+  try{ m=L.map(host,{scrollWheelZoom:false,attributionControl:true}); }
+  catch(e){ host.classList.remove("tiles"); return false; }
+  const pts=[];
+  const fallback=()=>{ try{ m.remove(); }catch(e){}
+    host.classList.remove("tiles"); host.innerHTML="";
+    const f=buildDayMap(); if(f) host.appendChild(f.svg); };
+  const tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {maxZoom:19,attribution:"&copy; OpenStreetMap"});
+  let okTiles=0, badTiles=0;
+  tiles.on("tileload",()=>{ okTiles++; });
+  tiles.on("tileerror",()=>{ badTiles++; if(okTiles===0 && badTiles>=6) fallback(); });
+  tiles.addTo(m);
+  Wd.legs.forEach(g=>{
+    L.polyline(g.ll,{color:"#ffffff",weight:g.walk?6:8,opacity:g.walk?.55:.85,
+      lineCap:"round",lineJoin:"round"}).addTo(m);
+    const o={color:g.walk?"#0f766e":"#2563eb",weight:g.walk?4:5,opacity:1,
+      lineCap:"round",lineJoin:"round"};
+    if(g.walk) o.dashArray="1 9";          /* round caps + zero-length dashes = dots */
+    L.polyline(g.ll,o).addTo(m);
+    g.ll.forEach(p=>pts.push(p));
+  });
+  const keys=[]; Wd.legs.forEach(g=>{ keys.push(g.a); keys.push(g.b); });
+  [...new Set(keys)].forEach(k=>{
+    const pl=geo.wgs.places[k]; if(!pl) return;
+    L.circleMarker(pl.ll,{radius:6,color:"#2563eb",weight:3,fillColor:"#ffffff",fillOpacity:1})
+      .addTo(m)
+      .bindTooltip((geo.names&&geo.names[k])||k,
+        {permanent:true,direction:"top",className:"mapname",offset:[0,-7]});
+    pts.push(pl.ll);
+  });
+  if(pts.length) m.fitBounds(L.latLngBounds(pts).pad(0.15));
+  setTimeout(()=>{ try{ m.invalidateSize(); }catch(e){} },60);
+  return true;
+}
 function buildDayMap(){
   if(!geo) return null;
   const NS="http://www.w3.org/2000/svg", el=(t,a)=>{const n=document.createElementNS(NS,t);
     for(const k in (a||{})) n.setAttribute(k,a[k]); return n;};
   const pth=pts=>pts.map((q,i)=>(i?"L":"M")+q[0]+" "+q[1]).join("");
   const dnum=execDayIndex(runDay), D=geo.days?geo.days[String(dnum)]:null;
+  /* a day may carry its own basemap (different scale/extent); otherwise use the trip-wide one */
+  const B=(D&&D.base)?D.base:geo, PLACES=B.places||geo.places||{};
   const SM=window.innerWidth<700;
-  const svg=el("svg",{viewBox:"0 0 "+geo.W+" "+geo.H,role:"img","aria-label":"מפת המסלול היומי"});
-  svg.appendChild(el("rect",{x:0,y:0,width:geo.W,height:geo.H,fill:"#cfe3ee"}));
-  if(geo.grat){ const g=el("g",{stroke:"#b3d0de","stroke-width":.8,opacity:.6});
-    (geo.grat.x||[]).forEach(v=>g.appendChild(el("line",{x1:v.x,y1:0,x2:v.x,y2:geo.H})));
-    (geo.grat.y||[]).forEach(v=>g.appendChild(el("line",{x1:0,y1:v.y,x2:geo.W,y2:v.y})));
+  const svg=el("svg",{viewBox:"0 0 "+B.W+" "+B.H,role:"img","aria-label":"מפת המסלול היומי"});
+  svg.appendChild(el("rect",{x:0,y:0,width:B.W,height:B.H,fill:"#cfe3ee"}));
+  if(B.grat){ const g=el("g",{stroke:"#b3d0de","stroke-width":.8,opacity:.6});
+    (B.grat.x||[]).forEach(v=>g.appendChild(el("line",{x1:v.x,y1:0,x2:v.x,y2:B.H})));
+    (B.grat.y||[]).forEach(v=>g.appendChild(el("line",{x1:0,y1:v.y,x2:B.W,y2:v.y})));
     svg.appendChild(g); }
-  svg.appendChild(el("path",{d:pth(geo.island)+"Z",fill:"#f8f3e8",stroke:"#b49f7e","stroke-width":1.3,"stroke-linejoin":"round"}));
+  /* island: one ring, or several (mainland + boroughs). evenodd so inner rings read as water */
+  const rings=(B.island&&B.island.length&&Array.isArray(B.island[0][0]))?B.island:[B.island];
+  svg.appendChild(el("path",{d:rings.map(r=>pth(r)+"Z").join(" "),"fill-rule":"evenodd",
+    fill:"#f8f3e8",stroke:"#b49f7e","stroke-width":1.3,"stroke-linejoin":"round"}));
+  if(B.water){ const w=el("g",{fill:"none",stroke:"#b3d0de","stroke-width":3.6,
+      "stroke-linecap":"round","stroke-linejoin":"round"});
+    B.water.forEach(l=>w.appendChild(el("path",{d:pth(l)})));
+    svg.appendChild(w); }
   const seen=[], marks=[];
   if(D){ const g=el("g",{fill:"none","stroke-linecap":"round","stroke-linejoin":"round"});
-    D.legs.forEach(L=>{ const q=el("path",{d:pth(L.pts),stroke:"#2563eb","stroke-width":4.2});
+    D.legs.forEach(L=>{ const q=el("path",{d:pth(L.pts),
+        stroke:L.walk?"#0f766e":"#2563eb","stroke-width":L.walk?3.2:4.2});
+      if(L.walk)  q.setAttribute("stroke-dasharray","1 7");
       if(L.ferry){ q.setAttribute("stroke-dasharray","9 8"); q.setAttribute("opacity",".85"); }
       g.appendChild(q); });
     svg.appendChild(g);
     const keys=[]; D.legs.forEach(L=>{keys.push(L.a);keys.push(L.b);});
-    [...new Set(keys)].forEach(k=>{ const P=geo.places[k]; if(!P) return;
+    [...new Set(keys)].forEach(k=>{ const P=PLACES[k]; if(!P) return;
       if(seen.some(v=>Math.abs(v[0]-P.xy[0])<26 && Math.abs(v[1]-P.xy[1])<20)) return;
       seen.push(P.xy); marks.push([k,P.xy]); });
   }
   const mg=el("g");
   marks.forEach(pair=>{ const k=pair[0], xy=pair[1];
     mg.appendChild(el("circle",{cx:xy[0],cy:xy[1],r:SM?7.6:5.4,fill:"#f8f3e8",stroke:"#2563eb","stroke-width":SM?4:3}));
-    const right=xy[0]>geo.W*0.52;
+    const right=xy[0]>B.W*0.52;
     const t=el("text",{x:xy[0]+(right?-(SM?16:12):(SM?16:12)),y:xy[1]+(SM?6:4.5),
-      "text-anchor":right?"end":"start",fill:"#0f2e3c","font-size":SM?30:18.5,"font-weight":600,direction:"rtl"});
+      "text-anchor":right?"start":"end",fill:"#0f2e3c","font-size":SM?30:18.5,"font-weight":600,direction:"rtl"});
     t.textContent=(geo.names&&geo.names[k])||k;
     const halo=t.cloneNode(true); halo.setAttribute("stroke","#f8f3e8");
     halo.setAttribute("stroke-width",SM?6.5:4.5); halo.setAttribute("stroke-linejoin","round");
     mg.appendChild(halo); mg.appendChild(t);
   });
   svg.appendChild(mg);
-  return {svg:svg, total: D?D.total:null};
+  return {svg:svg, total: D?D.total:null, label: D?(D.label||null):null,
+          ferry: !!(D&&D.legs&&D.legs.some(L=>L.ferry))};
 }
 function renderExecDay(){
   const list=dayItems(runDay), allday=list.filter(i=>!i.start_time), timed=list.filter(i=>i.start_time);
@@ -671,7 +733,11 @@ function renderExecDay(){
   let h=execRail();
   if(map){
     h+='<div id="mapWrap"></div>';
-    h+='<div class="maplegend">'+(map.total!=null?'סה״כ '+Math.floor(map.total/60)+':'+String(map.total%60).padStart(2,"0")+' שעות ברכב היום · ':'')+'קו מקווקו = הפלגה</div>';
+    const lg=[];
+    if(map.total!=null) lg.push('סה״כ '+Math.floor(map.total/60)+':'+String(map.total%60).padStart(2,"0")+' שעות ברכב היום');
+    if(map.label) lg.push(map.label);
+    if(map.ferry) lg.push('קו מקווקו = הפלגה');
+    if(lg.length) h+='<div class="maplegend">'+esc(lg.join(' · '))+'</div>';
   }
   h+='<div style="margin:8px 0 10px">';
   if(reg) h+='<span class="allday" style="background:'+esc(reg.color||"#eee")+'">📍 '+esc(reg.name)+'</span> ';
@@ -704,7 +770,7 @@ function renderExecDay(){
   const dayDocs=docs.filter(d=>d.date===runDay);
   if(dayDocs.length) h+='<div class="tl">'+dayDocs.map(docRow).join("")+'</div>';
   $("#execView").innerHTML=h;
-  if(map) $("#mapWrap").appendChild(map.svg);
+  if(map){ const host=$("#mapWrap"); if(!mountTileMap(host)) host.appendChild(map.svg); }
   wireDocLinks();
   document.querySelectorAll("#execRail button").forEach(b=>b.onclick=()=>{ runDay=b.dataset.d; renderExec(); });
   const act=document.querySelector("#execRail button.active"); if(act) act.scrollIntoView({block:"nearest",inline:"center"});
