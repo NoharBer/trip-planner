@@ -98,6 +98,8 @@
   table.costs td,table.costs th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;font-size:13px}
   table.costs th{color:var(--muted);font-weight:600}
   table.costs tr.total td{font-weight:700;border-top:2px solid var(--text)}
+  table.costs tr.total.ils td{border-top:1px solid var(--line);color:var(--accent)}
+  .ilsnote{color:var(--muted);font-size:11px;font-weight:400}
 
   /* ---------- MODAL ---------- */
   #overlay{display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:100;
@@ -489,23 +491,64 @@ function renderTrip(){
 }
 
 /* ================= COSTS ================= */
+/* ---- shekel estimate: ILS per 1 unit of each currency. Live ECB rate (frankfurter), cached a day;
+   the fallback below is only used offline and is labelled as such. ---- */
+const FX_FALLBACK={ILS:1, USD:3.31, EUR:3.61, GBP:4.32, JPY:0.0207};
+let fx={rates:FX_FALLBACK, date:null, live:false};
+try{ const c=JSON.parse(localStorage.getItem("fx:ils")||"null"); if(c&&c.rates) fx={...c, live:true}; }catch(e){}
+async function loadFx(){
+  if(fx.live && fx.fetched && Date.now()-fx.fetched<12*3600e3) return;
+  try{
+    const r=await fetch("https://api.frankfurter.dev/v1/latest?base=ILS&symbols=USD,EUR,GBP,JPY");
+    if(!r.ok) return;
+    const j=await r.json(), rates={ILS:1};
+    for(const [c,v] of Object.entries(j.rates||{})) if(v>0) rates[c]=1/v;
+    fx={rates, date:j.date, live:true, fetched:Date.now()};
+    try{ localStorage.setItem("fx:ils", JSON.stringify(fx)); }catch(e){}
+    if(view==="cost") renderCosts();
+  }catch(e){}
+}
+/* exact ILS when the charge is known, otherwise an estimate at today's rate */
+function toIls(cost, currency, costIls){
+  if(costIls!=null) return {v:Number(costIls), exact:true};
+  if(cost==null) return null;
+  const c=currency||"ILS", r=fx.rates[c]??FX_FALLBACK[c];
+  return r==null ? null : {v:Number(cost)*r, exact:c==="ILS"};
+}
+const ils=v=>"₪"+Math.round(v).toLocaleString();
 function renderCosts(){
-  const groups={};
-  const add=(k,c,curr)=>{ if(c==null)return; const key=curr||"ILS"; groups[k]=groups[k]||{}; groups[k][key]=(groups[k][key]||0)+Number(c); };
+  loadFx();
+  const groups={}, ilsGroups={};
+  let anyEst=false;
+  const add=(k,c,curr,cIls)=>{ if(c==null && cIls==null) return;
+    if(c!=null){ const key=curr||"ILS"; groups[k]=groups[k]||{}; groups[k][key]=(groups[k][key]||0)+Number(c); }
+    const s=toIls(c,curr,cIls); if(s){ ilsGroups[k]=(ilsGroups[k]||0)+s.v; if(!s.exact) anyEst=true; } };
+  const ilsNote=(c,curr,cIls)=>{ const s=toIls(c,curr,cIls); if(!s || (curr||"ILS")==="ILS" && cIls==null) return "";
+    return '<div class="ilsnote">'+(s.exact?'חויב '+ils(s.v):'≈ '+ils(s.v))+'</div>'; };
   let rows="";
   let l_rows="";
-  for(const l of lodgings){ add("לינה",l.cost,l.currency);
-    l_rows+='<tr><td>🏨 '+esc(l.name)+'</td><td>'+nightsBetween(l.check_in,l.check_out)+' לילות</td><td>'+(l.cost?cur(l.currency)+Number(l.cost).toLocaleString():"—")+'</td></tr>'; }
-  for(const it of items){ if(it.cost!=null){
+  for(const l of lodgings){ add("לינה",l.cost,l.currency,l.cost_ils);
+    l_rows+='<tr><td>🏨 '+esc(l.name)+'</td><td>'+nightsBetween(l.check_in,l.check_out)+' לילות</td><td>'+
+      (l.cost?cur(l.currency)+Number(l.cost).toLocaleString():"—")+ilsNote(l.cost,l.currency,l.cost_ils)+'</td></tr>'; }
+  for(const it of items){ if(it.cost!=null || it.cost_ils!=null){
     const label={flight:"טיסות",train:"תחבורה",drive:"תחבורה",car_pickup:"רכב",car_return:"רכב",attraction:"אטרקציות",food:"אוכל",meeting:"אחר"}[it.type]||"אחר";
-    add(label,it.cost,it.currency); } }
+    add(label,it.cost,it.currency,it.cost_ils); } }
   const fmt=o=>Object.entries(o).map(([c,v])=>cur(c)+v.toLocaleString()).join(" + ");
+  const onlyIls=o=>Object.keys(o).every(c=>c==="ILS");
   const totals={};
   for(const g of Object.values(groups)) for(const [c,v] of Object.entries(g)) totals[c]=(totals[c]||0)+v;
-  for(const [k,v] of Object.entries(groups)) rows+='<tr><td>'+k+'</td><td></td><td>'+fmt(v)+'</td></tr>';
+  const keys=[...new Set([...Object.keys(groups),...Object.keys(ilsGroups)])];
+  for(const k of keys){ const g=groups[k]||{};
+    rows+='<tr><td>'+k+'</td><td></td><td>'+(Object.keys(g).length?fmt(g):"")+
+      (ilsGroups[k]!=null && !onlyIls(g)?'<div class="ilsnote">≈ '+ils(ilsGroups[k])+'</div>':"")+'</td></tr>'; }
+  const ilsTotal=Object.values(ilsGroups).reduce((a,b)=>a+b,0);
+  const rateTxt = fx.date ? 'לפי השער היציג של הבנק האירופי (ECB) מ-'+fx.date.split("-").reverse().join("/")
+                          : 'לפי שער משוער (אין חיבור לשערים עדכניים)';
   $("#costView").innerHTML='<div class="card"><h3>פירוט לינה</h3><table class="costs">'+ (l_rows||'<tr><td class="empty">אין לינות עדיין</td></tr>') +'</table></div>'+
     '<div class="card"><h3>סיכום הוצאות</h3><table class="costs">'+(rows||'<tr><td class="empty">אין עלויות עדיין</td></tr>')+
-    (Object.keys(totals).length?'<tr class="total"><td>סה״כ</td><td></td><td>'+fmt(totals)+'</td></tr>':"")+'</table>'+
+    (Object.keys(totals).length && !onlyIls(totals)?'<tr class="total"><td>סה״כ</td><td></td><td>'+fmt(totals)+'</td></tr>':"")+
+    (keys.length?'<tr class="total ils"><td>סה״כ בשקלים</td><td></td><td>'+(anyEst?'≈ ':'')+ils(ilsTotal)+'</td></tr>':"")+'</table>'+
+    (anyEst?'<div class="empty" style="font-size:11px">≈ הערכה '+rateTxt+'. כשידוע הסכום המדויק שירד מהחשבון, אפשר להזין אותו בשדה "חויב בפועל בש״ח" והוא יחליף את ההערכה.</div>':"")+
     '<div class="empty" style="font-size:11px">* עלויות טיסה, רכב ואטרקציות נלקחות מהמשבצות בגאנט (שדה עלות)</div></div>';
 }
 
@@ -530,6 +573,7 @@ function itemModal(it, date, hour){
    '<div class="frow"><label>עלות<input id="f_cost" type="number" step="0.01" value="'+(it.cost??"")+'"></label>'+
    '<label>מטבע<select id="f_cur">'+["ILS","USD","EUR","JPY","GBP"].map(c=>'<option'+((it.currency||"ILS")===c?" selected":"")+'>'+c+'</option>').join("")+'</select></label>'+
    '<label>מס׳ הזמנה<input id="f_ref" value="'+esc(it.booking_ref||"")+'"></label></div>'+
+   '<div class="frow"><label>חויב בפועל בש״ח (אם ידוע)<input id="f_ils" type="number" step="0.01" value="'+(it.cost_ils??"")+'"></label></div>'+
    '<div class="frow"><label>קישור<input id="f_url" value="'+esc(it.url||"")+'"></label></div>'+
    '<div class="frow"><label>הערות<textarea id="f_notes">'+esc(it.notes||"")+'</textarea></label></div>'+
    '<div class="mbtns">'+(isNew?"":'<button class="btn danger" id="f_del">מחיקה</button>')+
@@ -540,6 +584,7 @@ function itemModal(it, date, hour){
       start_time:$("#f_start").value||null, end_time:$("#f_end").value||null,
       type:$("#f_type").value, status:$("#f_status").value, location:$("#f_loc").value.trim()||null,
       cost:num($("#f_cost").value), currency:$("#f_cur").value, booking_ref:$("#f_ref").value.trim()||null,
+      cost_ils:num($("#f_ils").value),
       url:$("#f_url").value.trim()||null, notes:$("#f_notes").value.trim()||null };
     if(!row.title){ toast("חסרה כותרת",true); return; }
     closeModal(); await save("items",row,it.id);
@@ -557,6 +602,7 @@ function lodgeModal(l, dayIso){
    '<div class="frow"><label>עלות<input id="f_cost" type="number" step="0.01" value="'+(l.cost??"")+'"></label>'+
    '<label>מטבע<select id="f_cur">'+["ILS","USD","EUR","JPY","GBP"].map(c=>'<option'+((l.currency||"ILS")===c?" selected":"")+'>'+c+'</option>').join("")+'</select></label>'+
    '<label>מס׳ הזמנה<input id="f_ref" value="'+esc(l.booking_ref||"")+'"></label></div>'+
+   '<div class="frow"><label>חויב בפועל בש״ח (אם ידוע)<input id="f_ils" type="number" step="0.01" value="'+(l.cost_ils??"")+'"></label></div>'+
    '<div class="frow"><label>כתובת<input id="f_addr" value="'+esc(l.address||"")+'"></label></div>'+
    '<div class="frow"><label>קישור<input id="f_url" value="'+esc(l.url||"")+'"></label></div>'+
    '<div class="frow"><label>הערות<textarea id="f_notes">'+esc(l.notes||"")+'</textarea></label></div>'+
@@ -566,6 +612,7 @@ function lodgeModal(l, dayIso){
   $("#f_save").onclick=async()=>{
     const row={ name:$("#f_name").value.trim(), check_in:$("#f_in").value, check_out:$("#f_out").value,
       cost:num($("#f_cost").value), currency:$("#f_cur").value, booking_ref:$("#f_ref").value.trim()||null,
+      cost_ils:num($("#f_ils").value),
       address:$("#f_addr").value.trim()||null, url:$("#f_url").value.trim()||null, notes:$("#f_notes").value.trim()||null };
     if(!row.name){ toast("חסר שם",true); return; }
     if(row.check_out<=row.check_in){ toast("צ׳ק-אאוט חייב להיות אחרי צ׳ק-אין",true); return; }
@@ -662,17 +709,34 @@ function mountTileMap(host){
     g.ll.forEach(p=>pts.push(p));
   });
   const keys=[]; Wd.legs.forEach(g=>{ keys.push(g.a); keys.push(g.b); });
+  const pins=[];
   [...new Set(keys)].forEach(k=>{
     const pl=geo.wgs.places[k]; if(!pl) return;
-    L.circleMarker(pl.ll,{radius:6,color:"#2563eb",weight:3,fillColor:"#ffffff",fillOpacity:1})
-      .addTo(m)
-      .bindTooltip((geo.names&&geo.names[k])||k,
-        {permanent:true,direction:"top",className:"mapname",offset:[0,-7]});
+    pins.push({ll:pl.ll, name:(geo.names&&geo.names[k])||k,
+      mk:L.circleMarker(pl.ll,{radius:6,color:"#2563eb",weight:3,fillColor:"#ffffff",fillOpacity:1}).addTo(m)});
     pts.push(pl.ll);
   });
   if(pts.length) m.fitBounds(L.latLngBounds(pts).pad(0.15));
-  setTimeout(()=>{ try{ m.invalidateSize(); }catch(e){} },60);
+  setTimeout(()=>{ try{ m.invalidateSize(); placeMapLabels(m,pins); }catch(e){} },60);
+  m.on("zoomend",()=>placeMapLabels(m,pins));
   return true;
+}
+/* Labels for close pins collide. Try above, below, right, left of each pin and take the first side
+   that hits no earlier label or pin. A label with no free side becomes tap-to-show. Re-run on zoom. */
+const LABEL_SIDES=[["top",[0,-7]],["bottom",[0,7]],["right",[8,0]],["left",[-8,0]]];
+function placeMapLabels(m,pins){
+  const hit=(a,b)=>a.x1<b.x2&&b.x1<a.x2&&a.y1<b.y2&&b.y1<a.y2;
+  const taken=pins.map(p=>{ const c=m.latLngToContainerPoint(p.ll); return {x1:c.x-7,x2:c.x+7,y1:c.y-7,y2:c.y+7}; });
+  pins.forEach(p=>{
+    const c=m.latLngToContainerPoint(p.ll), w=p.name.length*7+16, h=22;
+    const box={top:{x1:c.x-w/2,x2:c.x+w/2,y1:c.y-7-h,y2:c.y-7}, bottom:{x1:c.x-w/2,x2:c.x+w/2,y1:c.y+7,y2:c.y+7+h},
+      right:{x1:c.x+8,x2:c.x+8+w,y1:c.y-h/2,y2:c.y+h/2}, left:{x1:c.x-8-w,x2:c.x-8,y1:c.y-h/2,y2:c.y+h/2}};
+    const side=LABEL_SIDES.find(([d])=>!taken.some(t=>hit(t,box[d])));
+    p.mk.unbindTooltip();
+    if(!side){ p.mk.bindTooltip(p.name,{direction:"top",className:"mapname",offset:[0,-7]}); return; }
+    taken.push(box[side[0]]);
+    p.mk.bindTooltip(p.name,{permanent:true,direction:side[0],className:"mapname",offset:side[1]});
+  });
 }
 function buildDayMap(){
   if(!geo) return null;
