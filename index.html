@@ -693,8 +693,10 @@ function mountTileMap(host){
   const fallback=()=>{ try{ m.remove(); }catch(e){}
     host.classList.remove("tiles"); host.innerHTML="";
     const f=buildDayMap(); if(f) host.appendChild(f.svg); };
+  /* OSM's tile policy blocks requests with no Referer, and the page sets no-referrer to keep the trip
+     secret out of logs. Tiles alone send the bare origin (never the path or ?trip=). */
   const tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    {maxZoom:19,attribution:"&copy; OpenStreetMap"});
+    {maxZoom:19,attribution:"&copy; OpenStreetMap",referrerPolicy:"strict-origin"});
   let okTiles=0, badTiles=0;
   tiles.on("tileload",()=>{ okTiles++; });
   tiles.on("tileerror",()=>{ badTiles++; if(okTiles===0 && badTiles>=6) fallback(); });
